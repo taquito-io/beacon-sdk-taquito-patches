@@ -96,7 +96,7 @@ background and roadmap discussions on Tezos Agora:
 | WalletConnect v2 per-dApp `projectId` enforcement & origin-rejection diagnostics | Shipped | Missing |
 | 7 locales, RTL layout, and WCAG / WAI-ARIA keyboard & focus management | Shipped | Missing |
 | AGPLv3 Section 13 source disclosure for modified Synapse `1.161.0` relays (`beacon-node-1..8.octez.io`) | Reference published ([`taquito-io/beacon-synapse`](https://github.com/taquito-io/beacon-synapse)) | `trilitech/beacon-node` stale (Aug 2025) |
-| Working `SECURITY.md` & private vulnerability reporting ([`octez.connect#57`](https://github.com/trilitech/octez.connect/issues/57)) | Shipped | Open |
+| Working `SECURITY.md` & GitHub Private Vulnerability Reporting | Shipped | Shipped |
 
 Everything in this repository is MIT-licensed. The `octez.connect` maintainers
 are welcome to port any of this work directly rather than re-implementing it
