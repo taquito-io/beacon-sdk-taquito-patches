@@ -33,7 +33,7 @@
     "url": "https://github.com/taquito-io/beacon-sdk-taquito-patches/issues"
   },
   "dependencies": {
-    "@types/chrome": "^0.3.7"
+    "@types/chrome": "^0.3.10"
   },
   "publishConfig": {
     "access": "public"
