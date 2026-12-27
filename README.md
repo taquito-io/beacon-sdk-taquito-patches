@@ -21,13 +21,13 @@
 >
 > ### Current branch and package strategy
 >
-> | Item                 | Role                                                                                   |
-> | -------------------- | -------------------------------------------------------------------------------------- |
-> | `taquito-patches`    | Main maintenance branch for this package line.                                         |
-> | `fix/*`              | Short-lived fix branches when a focused patch is easier to stage separately.           |
-> | `@ecadlabs/beacon-*` | Public package names published from this repo.                                         |
-> | `trilitech` remote   | External maintenance line evaluated for parity and import candidates.                  |
-> | `upstream` remote    | Historical AirGap lineage reference.                                                   |
+> | Item                 | Role                                                                         |
+> | -------------------- | ---------------------------------------------------------------------------- |
+> | `taquito-patches`    | Main maintenance branch for this package line.                               |
+> | `fix/*`              | Short-lived fix branches when a focused patch is easier to stage separately. |
+> | `@ecadlabs/beacon-*` | Public package names published from this repo.                               |
+> | `trilitech` remote   | External maintenance line evaluated for parity and import candidates.        |
+> | `upstream` remote    | Historical AirGap lineage reference.                                         |
 >
 > ### Release and review posture
 >
@@ -87,16 +87,16 @@ background and roadmap discussions on Tezos Agora:
 [#7217](https://forum.tezosagora.org/t/7217) and
 [#7271/4](https://forum.tezosagora.org/t/7271/4)):
 
-| Requirement | `taquito-io` (`4.9.0-ecad`) | `trilitech/octez.connect` |
-| :--- | :--- | :--- |
-| Typed request errors & validated error guards ([`docs/request-errors.md`](docs/request-errors.md)) | Shipped | Missing |
-| Deterministic `requestId` / `dispatchStage` event correlation & nullable `ACTIVE_ACCOUNT_SET` | Shipped | Missing |
-| Plaintext message observation (`subscribeToMessages()`) for diagnostics | Shipped | Missing |
-| Matrix `/sync` mobile wake recovery & bounded disconnect / stale-peer cleanup | Shipped | Partial (in progress) |
-| WalletConnect v2 per-dApp `projectId` enforcement & origin-rejection diagnostics | Shipped | Missing |
-| 7 locales, RTL layout, and WCAG / WAI-ARIA keyboard & focus management | Shipped | Missing |
+| Requirement                                                                                             | `taquito-io` (`4.9.0-ecad`)                                                                       | `trilitech/octez.connect`                |
+| :------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------ | :--------------------------------------- |
+| Typed request errors & validated error guards ([`docs/request-errors.md`](docs/request-errors.md))      | Shipped                                                                                           | Missing                                  |
+| Deterministic `requestId` / `dispatchStage` event correlation & nullable `ACTIVE_ACCOUNT_SET`           | Shipped                                                                                           | Missing                                  |
+| Plaintext message observation (`subscribeToMessages()`) for diagnostics                                 | Shipped                                                                                           | Missing                                  |
+| Matrix `/sync` mobile wake recovery & bounded disconnect / stale-peer cleanup                           | Shipped                                                                                           | Partial (in progress)                    |
+| WalletConnect v2 per-dApp `projectId` enforcement & origin-rejection diagnostics                        | Shipped                                                                                           | Missing                                  |
+| 7 locales, RTL layout, and WCAG / WAI-ARIA keyboard & focus management                                  | Shipped                                                                                           | Missing                                  |
 | AGPLv3 Section 13 source disclosure for modified Synapse `1.161.0` relays (`beacon-node-1..8.octez.io`) | Reference published ([`taquito-io/beacon-synapse`](https://github.com/taquito-io/beacon-synapse)) | `trilitech/beacon-node` stale (Aug 2025) |
-| Working `SECURITY.md` & GitHub Private Vulnerability Reporting | Shipped | Shipped |
+| Working `SECURITY.md` & GitHub Private Vulnerability Reporting                                          | Shipped                                                                                           | Shipped                                  |
 
 Everything in this repository is MIT-licensed. The `octez.connect` maintainers
 are welcome to port any of this work directly rather than re-implementing it
