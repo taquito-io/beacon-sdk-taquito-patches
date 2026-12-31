@@ -1574,6 +1574,356 @@ describe('WalletWalletConnectTransport', () => {
     await transport.doClientCleanup()
   })
 
+  it('rejects an account change cancelled before it is sent and ends other messages quietly', async () => {
+    const transport = await createTransport()
+    await transport.connect()
+    const peerPublicKey = hexPk('e')
+    currentSignClient.seedSession('topic-cancelled', {
+      topic: 'topic-cancelled',
+      namespaces: {
+        tezos: {
+          accounts: [`tezos:mainnet:${pkh}`],
+          methods: ['tezos_getAccounts', 'tezos_send', 'tezos_sign'],
+          events: ['accountsChanged']
+        }
+      },
+      peer: { publicKey: peerPublicKey, metadata: { name: 'dApp', url: '', icons: [] } }
+    })
+    const peer = new ExtendedWalletConnectPairingRequest(
+      'peer-id',
+      'dApp',
+      peerPublicKey,
+      '2',
+      await getSenderId(peerPublicKey),
+      ''
+    )
+    const message = { id: 'cancelled', version: '2', senderId: 'wallet-sender' }
+    const changeAccount = await serializer.serialize({
+      ...message,
+      type: BeaconMessageType.ChangeAccountRequest,
+      walletType: 'implicit',
+      address: 'tz1aSkwEot3L2kmUvcoxzjMomb9mvBNuzFK6',
+      network: { type: NetworkType.MAINNET },
+      scopes: [PermissionScope.OPERATION_REQUEST, PermissionScope.SIGN]
+    })
+    const disconnect = await serializer.serialize({
+      ...message,
+      type: BeaconMessageType.Disconnect
+    })
+
+    for (const cancelDuring of ['deserialize', 'init']) {
+      for (const [serialized, type] of [
+        [changeAccount, BeaconMessageType.ChangeAccountRequest],
+        [disconnect, BeaconMessageType.Disconnect]
+      ] as const) {
+        const cancel = async <T>(result: T): Promise<T> => {
+          await transport.disconnect()
+
+          return result
+        }
+        if (cancelDuring === 'deserialize') {
+          const deserialize = Serializer.prototype.deserialize
+          vi.spyOn(Serializer.prototype, 'deserialize').mockImplementationOnce(function (
+            this: Serializer,
+            encoded
+          ) {
+            return deserialize.call(this, encoded).then(cancel)
+          })
+        } else {
+          // A transport that has not loaded its SignClient yet.
+          await transport.doClientCleanup()
+          vi.mocked(initWalletConnectSignClient).mockImplementationOnce(() =>
+            cancel(currentSignClient as never)
+          )
+        }
+
+        const sent = transport.send(serialized, peer)
+
+        if (type === BeaconMessageType.ChangeAccountRequest) {
+          await expect(sent).rejects.toThrow(
+            'The WalletConnect session ended before the update was sent'
+          )
+        } else {
+          await expect(sent).resolves.toBeUndefined()
+        }
+      }
+    }
+    expect(currentSignClient.update).not.toHaveBeenCalled()
+    expect(currentSignClient.disconnect).not.toHaveBeenCalled()
+    await transport.doClientCleanup()
+  })
+
+  describe("session updates and the dApp's answer", () => {
+    const newAddress = 'tz1aSkwEot3L2kmUvcoxzjMomb9mvBNuzFK6'
+    const account = { network: NetworkType.MAINNET, address: newAddress }
+    const peerPublicKey = hexPk('d')
+    const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 20))
+
+    const connectDApp = async () => {
+      const transport = await createTransport()
+      await transport.connect()
+      currentSignClient.seedSession('topic-answer', {
+        topic: 'topic-answer',
+        namespaces: {
+          tezos: {
+            accounts: [`tezos:mainnet:${pkh}`],
+            methods: ['tezos_getAccounts', 'tezos_send', 'tezos_sign'],
+            events: ['accountsChanged']
+          }
+        },
+        peer: { publicKey: peerPublicKey, metadata: { name: 'dApp', url: '', icons: [] } }
+      })
+
+      return transport
+    }
+    // The next update reaches the relay and the dApp answers as `answer()` settles.
+    const answerWith = (answer: () => Promise<void>) => {
+      const update = currentSignClient.update.getMockImplementation()
+      const acknowledged = vi.fn(answer)
+      currentSignClient.update.mockImplementationOnce(async (params) => {
+        await update?.(params)
+
+        return { acknowledged }
+      })
+
+      return acknowledged
+    }
+    const changeAccount = async (transport: WalletWalletConnectTransport) =>
+      transport.send(
+        await serializer.serialize({
+          id: 'change',
+          version: '2',
+          senderId: 'wallet-sender',
+          type: BeaconMessageType.ChangeAccountRequest,
+          walletType: 'implicit',
+          address: pkh,
+          network: { type: NetworkType.MAINNET },
+          scopes: [PermissionScope.OPERATION_REQUEST, PermissionScope.SIGN]
+        }),
+        new ExtendedWalletConnectPairingRequest(
+          'peer-id',
+          'dApp',
+          peerPublicKey,
+          '2',
+          await getSenderId(peerPublicKey),
+          ''
+        )
+      )
+
+    it('starts listening for an answer as soon as update returns', async () => {
+      const transport = await connectDApp()
+      const answer = Promise.withResolvers<void>()
+      let listening = false
+      const update = currentSignClient.update.getMockImplementation()
+      currentSignClient.update.mockImplementationOnce((params) => {
+        const receipt = Promise.resolve(update?.(params)).then(() => ({
+          acknowledged: vi.fn(() => {
+            listening = true
+
+            return answer.promise
+          })
+        }))
+        receipt
+          .then(() =>
+            queueMicrotask(() => {
+              if (listening) {
+                answer.resolve()
+              }
+            })
+          )
+          .catch((error) => answer.reject(error))
+
+        return receipt
+      })
+      const done = vi.fn()
+      transport.updateSessionAccounts('topic-answer', [account]).then(
+        () => done(undefined),
+        (error) => done(error)
+      )
+      await tick()
+      expect(done).toHaveBeenCalledWith(undefined)
+      await transport.doClientCleanup()
+    })
+
+    it('rejects a public-key-only change cancelled during address derivation', async () => {
+      const transport = await connectDApp()
+      const peer = new ExtendedWalletConnectPairingRequest(
+        'peer-id',
+        'dApp',
+        peerPublicKey,
+        '2',
+        await getSenderId(peerPublicKey),
+        ''
+      )
+      const message = await serializer.serialize({
+        id: 'key-only',
+        version: '2',
+        senderId: 'wallet-sender',
+        type: BeaconMessageType.ChangeAccountRequest,
+        walletType: 'implicit',
+        publicKey: pk,
+        network: { type: NetworkType.MAINNET },
+        scopes: [PermissionScope.OPERATION_REQUEST, PermissionScope.SIGN]
+      })
+      const getAll = currentSignClient.session.getAll.getMockImplementation()
+      currentSignClient.session.getAll.mockImplementationOnce(() => {
+        queueMicrotask(() => {
+          transport.disconnect().catch(() => undefined)
+        })
+
+        return getAll?.() ?? []
+      })
+      await expect(transport.send(message, peer)).rejects.toThrow('session ended')
+      expect(currentSignClient.update).not.toHaveBeenCalled()
+      await transport.doClientCleanup()
+    })
+
+    it('resolves updateSessionAccounts when the dApp accepts the update, not before', async () => {
+      const transport = await connectDApp()
+      const answer = Promise.withResolvers<void>()
+      answerWith(() => answer.promise)
+      const settled = vi.fn()
+
+      const update = transport.updateSessionAccounts('topic-answer', [account])
+      update.then(settled, settled)
+      await tick()
+      expect(currentSignClient.update).toHaveBeenCalledTimes(1)
+      expect(settled).not.toHaveBeenCalled()
+
+      answer.resolve()
+      await expect(update).resolves.toBeUndefined()
+      await transport.doClientCleanup()
+    })
+
+    it('rejects updateSessionAccounts with the reason of a dApp that refuses the update', async () => {
+      const transport = await connectDApp()
+      const reason = { code: 5000, message: 'The dApp refuses this update' }
+      answerWith(() => Promise.reject(reason))
+
+      await expect(transport.updateSessionAccounts('topic-answer', [account])).rejects.toBe(reason)
+      await transport.doClientCleanup()
+    })
+
+    it('does not wait for an answer to an update the relay did not take', async () => {
+      const transport = await connectDApp()
+      const acknowledged = vi.fn(() => new Promise<void>(() => {}))
+      // sign-client restores the namespaces it found and returns normally.
+      currentSignClient.update.mockImplementationOnce(async () => ({ acknowledged }))
+
+      await expect(transport.updateSessionAccounts('topic-answer', [account])).rejects.toThrow(
+        'The relay did not confirm the WalletConnect session update'
+      )
+      expect(acknowledged).not.toHaveBeenCalled()
+      await transport.doClientCleanup()
+    })
+
+    it('sends the next update while an earlier one waits for its answer', async () => {
+      const transport = await connectDApp()
+      answerWith(() => new Promise<void>(() => {}))
+      const settled = vi.fn()
+
+      transport.updateSessionAccounts('topic-answer', [account]).then(settled, settled)
+      await transport.updateSessionAccounts('topic-answer', [
+        { network: NetworkType.MAINNET, address: pkh }
+      ])
+
+      expect(currentSignClient.update).toHaveBeenCalledTimes(2)
+      expect(settled).not.toHaveBeenCalled()
+      await transport.doClientCleanup()
+    })
+
+    it('finishes a ChangeAccountRequest without asking for the answer', async () => {
+      const transport = await connectDApp()
+      // An earlier direct update still waits for its answer.
+      answerWith(() => new Promise<void>(() => {}))
+      void transport.updateSessionAccounts('topic-answer', [account])
+      const acknowledged = answerWith(() => Promise.reject(new Error('never asked for')))
+
+      await expect(changeAccount(transport)).resolves.toBeUndefined()
+
+      expect(currentSignClient.update).toHaveBeenCalledTimes(2)
+      expect(acknowledged).not.toHaveBeenCalled()
+      await transport.doClientCleanup()
+    })
+  })
+
+  it.each([
+    {
+      proposal: 'required one method and offered no other',
+      requiredNamespaces: {
+        tezos: { chains: ['tezos:mainnet'], methods: ['tezos_getAccounts'], events: [] }
+      },
+      held: ['tezos_getAccounts'],
+      expected: ['tezos_getAccounts']
+    },
+    {
+      proposal: 'offered the other methods as optional',
+      requiredNamespaces: {
+        tezos: { chains: ['tezos:mainnet'], methods: ['tezos_getAccounts'], events: [] }
+      },
+      optionalNamespaces: {
+        tezos: { chains: ['tezos:mainnet'], methods: ['tezos_send', 'tezos_sign'], events: [] }
+      },
+      held: ['tezos_getAccounts', 'tezos_sign'],
+      expected: ['tezos_getAccounts', 'tezos_send', 'tezos_sign']
+    },
+    {
+      proposal: 'is not on record',
+      held: ['tezos_getAccounts', 'tezos_sign'],
+      expected: ['tezos_getAccounts', 'tezos_sign']
+    }
+  ])(
+    'keeps an account change to the methods of a dApp whose proposal $proposal',
+    async ({ requiredNamespaces, optionalNamespaces, held, expected }) => {
+      const transport = await createTransport()
+      await transport.connect()
+      const peerPublicKey = hexPk('c')
+      currentSignClient.seedSession('topic-methods', {
+        topic: 'topic-methods',
+        namespaces: {
+          tezos: { accounts: [`tezos:mainnet:${pkh}`], methods: held, events: ['accountsChanged'] }
+        },
+        ...(requiredNamespaces ? { requiredNamespaces } : {}),
+        ...(optionalNamespaces ? { optionalNamespaces } : {}),
+        peer: { publicKey: peerPublicKey, metadata: { name: 'dApp', url: '', icons: [] } }
+      })
+
+      // The wallet grants every scope with the new account.
+      await transport.send(
+        await serializer.serialize({
+          id: 'change-methods',
+          version: '2',
+          senderId: 'wallet-sender',
+          type: BeaconMessageType.ChangeAccountRequest,
+          walletType: 'implicit',
+          address: 'tz1aSkwEot3L2kmUvcoxzjMomb9mvBNuzFK6',
+          network: { type: NetworkType.MAINNET },
+          scopes: [PermissionScope.OPERATION_REQUEST, PermissionScope.SIGN]
+        }),
+        new ExtendedWalletConnectPairingRequest(
+          'peer-id',
+          'dApp',
+          peerPublicKey,
+          '2',
+          await getSenderId(peerPublicKey),
+          ''
+        )
+      )
+
+      expect(currentSignClient.update).toHaveBeenCalledWith({
+        topic: 'topic-methods',
+        namespaces: {
+          tezos: {
+            accounts: ['tezos:mainnet:tz1aSkwEot3L2kmUvcoxzjMomb9mvBNuzFK6'],
+            methods: expected,
+            events: ['accountsChanged']
+          }
+        }
+      })
+      await transport.doClientCleanup()
+    }
+  )
+
   describe('account changes against the required namespaces', () => {
     // What the Beacon dApp adapter requires: all three methods on its own network.
     const requiredNamespaces = {

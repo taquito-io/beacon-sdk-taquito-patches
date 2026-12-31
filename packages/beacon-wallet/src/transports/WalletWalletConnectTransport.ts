@@ -62,6 +62,11 @@ const WC_UNSUPPORTED_CHAINS = { code: 5100, message: 'Unsupported chains.' }
 
 type SignClientInstance = Awaited<ReturnType<typeof initWalletConnectSignClient>>
 
+/** An update that the relay has. `answer` settles with the dApp's answer, if the caller asked. */
+interface PublishedUpdate {
+  answer?: Promise<void>
+}
+
 export interface WalletConnectAccountEntry {
   network: NetworkType
   address: string
@@ -216,6 +221,25 @@ const getGrantedMethods = (scopes: readonly PermissionScope[]): string[] => {
   }
 
   return granted
+}
+
+/**
+ * The methods of a session after an account change with these scopes: what the dApp proposed,
+ * limited to what the grant covers, as in the approval. A session without a record of its
+ * proposal keeps to the methods it has.
+ */
+const getUpdatedMethods = (
+  session: SessionTypes.Struct | undefined,
+  current: readonly string[],
+  scopes: readonly PermissionScope[]
+): string[] => {
+  const proposed = uniqueStrings([
+    ...(session?.requiredNamespaces?.[TEZOS_NAMESPACE]?.methods ?? []),
+    ...(session?.optionalNamespaces?.[TEZOS_NAMESPACE]?.methods ?? [])
+  ])
+  const granted = new Set(getGrantedMethods(scopes))
+
+  return (proposed.length > 0 ? proposed : current).filter((method) => granted.has(method))
 }
 
 const ungrantedMethods = (pending: PendingProposal, granted: ReadonlySet<string>): string[] =>
@@ -578,17 +602,30 @@ export class WalletWalletConnectTransport extends Transport<
   ): Promise<void> {
     const generation = this.generation
     const deserialized = await this.serializer.deserialize(serializedMessage)
-    if (
-      generation !== this.generation ||
-      !isRecord(deserialized) ||
-      typeof deserialized.type !== 'string'
-    ) {
+    if (!isRecord(deserialized) || typeof deserialized.type !== 'string') {
+      return
+    }
+
+    // WalletClient stores the account when an account change resolves, so one that is cancelled
+    // before it is sent must reject. Other messages end quietly.
+    const cancelled = () => {
+      if (generation === this.generation) {
+        return false
+      }
+      if (deserialized.type === BeaconMessageType.ChangeAccountRequest) {
+        throw new Error('The WalletConnect session ended before the update was sent')
+      }
+
+      return true
+    }
+
+    if (cancelled()) {
       return
     }
 
     const signClient = await this.ensureSignClient()
 
-    if (generation !== this.generation) {
+    if (cancelled()) {
       return
     }
 
@@ -690,13 +727,17 @@ export class WalletWalletConnectTransport extends Transport<
     if (!topic) {
       throw new Error('No active WalletConnect session for peer')
     }
+    const generation = this.generation
     const address =
       changeReq.address ??
       (changeReq.publicKey ? await getAddressFromPublicKey(changeReq.publicKey) : undefined)
+    if (generation !== this.generation) {
+      throw new Error('The WalletConnect session ended before the update was sent')
+    }
     if (!address) {
       throw new Error('ChangeAccountRequest must include an address or publicKey')
     }
-    await this.updateSessionAccounts(
+    await this.publishSessionAccounts(
       topic,
       [
         {
@@ -735,21 +776,38 @@ export class WalletWalletConnectTransport extends Transport<
   }
 
   /**
-   * Sends the accounts of a session to the dApp. Resolves once the relay has the update, which can
-   * be before the dApp has it. Rejects if the relay does not confirm the update or the session ends
-   * first. SignClient may still send an unconfirmed update when its relay connection returns.
+   * Sends the accounts of a session to the dApp and waits for the dApp's answer, as in 4.9.0-ecad.
+   * Rejects if the dApp refuses the update, the relay does not confirm it or the session ends
+   * before the update is sent. SignClient rejects after five minutes without an answer, also when
+   * it lost the answer or the dApp is offline and applies the update later.
+   * `WalletClient.changeAccount` does not wait for the answer.
    */
-  public updateSessionAccounts(
+  public async updateSessionAccounts(
     topic: string,
     accounts: readonly WalletConnectAccountEntry[],
     scopes?: readonly PermissionScope[]
   ): Promise<void> {
+    const { answer } = await this.publishSessionAccounts(topic, accounts, scopes, true)
+    await answer
+  }
+
+  // Resolves once the relay has the update. The queue ends there as well, so a dApp that does not
+  // answer cannot hold back the next update.
+  private publishSessionAccounts(
+    topic: string,
+    accounts: readonly WalletConnectAccountEntry[],
+    scopes?: readonly PermissionScope[],
+    waitForAnswer = false
+  ): Promise<PublishedUpdate> {
     const generation = this.generation
     // One update at a time. When a publish fails, SignClient restores the namespaces it found when
     // that update started, and those can come from another update that failed too.
-    const send = () => this.sendSessionAccounts(generation, topic, accounts, scopes)
+    const send = () => this.sendSessionAccounts(generation, topic, accounts, scopes, waitForAnswer)
     const update = this.sessionUpdates.get(topic)?.then(send) ?? send()
-    const settled = update.catch(() => undefined)
+    const settled = update.then(
+      () => undefined,
+      () => undefined
+    )
     this.sessionUpdates.set(topic, settled)
 
     return update.finally(() => {
@@ -763,8 +821,9 @@ export class WalletWalletConnectTransport extends Transport<
     generation: number,
     topic: string,
     accounts: readonly WalletConnectAccountEntry[],
-    scopes?: readonly PermissionScope[]
-  ): Promise<void> {
+    scopes: readonly PermissionScope[] | undefined,
+    waitForAnswer: boolean
+  ): Promise<PublishedUpdate> {
     // The caller stores the account when this resolves, so an ended session must reject.
     const assertSessionOpen = () => {
       if (generation !== this.generation || this.closedTopics.has(topic)) {
@@ -777,7 +836,9 @@ export class WalletWalletConnectTransport extends Transport<
     const meta = await this.getOrBuildSessionMeta(signClient, topic)
     assertSessionOpen()
     const formattedAccounts = formatNamespaceAccounts(accounts, meta.hasBeaconSdkVersion)
-    const methods = scopes ? getGrantedMethods(scopes) : meta.methods
+    const methods = scopes
+      ? getUpdatedMethods(signClient.session.get(topic), meta.methods, scopes)
+      : meta.methods
     const namespaces = {
       [TEZOS_NAMESPACE]: {
         accounts: formattedAccounts,
@@ -795,10 +856,9 @@ export class WalletWalletConnectTransport extends Transport<
     const getNamespaces = () =>
       signClient.session.getAll().find((entry) => entry.topic === topic)?.namespaces
     const previous = getNamespaces()
-    // Do not wait for acknowledged(). The relay keeps the update for a dApp that is offline, so the
-    // dApp may still apply it after acknowledged() gave up. SignClient also loses an answer that
-    // arrives before update() returns, and acknowledged() then waits five minutes for nothing.
-    await signClient.update({ topic, namespaces })
+    // The answer is not awaited here. The relay keeps the update for a dApp that is offline, so
+    // the dApp may still apply it after acknowledged() gave up.
+    const receipt = await signClient.update({ topic, namespaces })
     // update() also returns normally when the relay did not take the message. It then restores the
     // previous namespaces.
     const current = getNamespaces()
@@ -808,6 +868,16 @@ export class WalletWalletConnectTransport extends Transport<
     if (scopes && generation === this.generation && !this.closedTopics.has(topic)) {
       meta.methods = methods
     }
+
+    if (!waitForAnswer) {
+      return {}
+    }
+    // SignClient drops an answer that arrives before acknowledged() is called, and the wait then
+    // ends in a timeout after five minutes. So call it here, before any other await.
+    const answer = receipt.acknowledged()
+    answer.catch(() => undefined)
+
+    return { answer }
   }
 
   /**
