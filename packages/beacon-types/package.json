@@ -1,6 +1,6 @@
 {
   "name": "@ecadlabs/beacon-types",
-  "version": "4.9.0-ecad",
+  "version": "4.10.0-beta.0",
   "description": "Shared types used across the Beacon SDK packages.",
   "author": "ECAD Labs",
   "homepage": "https://github.com/taquito-io/beacon-sdk-taquito-patches",
