@@ -155,7 +155,7 @@ export interface DAppClientOptions {
    * currently falls back to a built-in demo `projectId` (for testing/demo only).
    * Using the default in production may put your project in breach of the
    * WalletConnect/Reown Terms of Service, and this default will be removed in the
-   * next minor release (after which omitting `projectId` will disable
+   * next major release (after which omitting `projectId` will disable
    * WalletConnect pairings while extension and Matrix wallets continue to work).
    */
   walletConnectOptions?: RequireAtLeastOne<{

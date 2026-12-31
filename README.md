@@ -173,7 +173,7 @@ Historically, Beacon included a shared demo `projectId` fallback when `walletCon
 2. **No per-domain origin enforcement:** A shared credential cannot lock down allowed origins per application.
 3. **Terms of Service violation:** The [Reown Terms of Service](https://reown.com/terms-of-service) (_Part A, Section 1: Registration and Account_) require each application to register its own project rather than sharing third-party credentials.
 
-In `4.9.0-ecad`, omitting `walletConnectOptions.projectId` logs a runtime deprecation warning via [`reportDiagnostic`](docs/logging.md) (#181). **The built-in fallback will be removed in the next minor release.** After removal, a dApp without `walletConnectOptions.projectId` loses WalletConnect pairing (Kukai Mobile and the Kukai QR code), while browser extensions and Matrix P2P connections continue to work. See [WalletConnect project ID setup and migration](docs/walletconnect-project-id.md) for the release migration note.
+Since `4.9.0-ecad`, omitting `walletConnectOptions.projectId` logs a runtime deprecation warning via [`reportDiagnostic`](docs/logging.md) (#181). **The built-in fallback will be removed in the next major release.** After removal, a dApp without `walletConnectOptions.projectId` loses WalletConnect pairing (Kukai Mobile and the Kukai QR code), while browser extensions and Matrix P2P connections continue to work. See [WalletConnect project ID setup and migration](docs/walletconnect-project-id.md) for the release migration note.
 
 ### How to get and configure a `projectId`
 
