@@ -4,10 +4,10 @@
 
 ## Deprecation and removal of the built-in demo `projectId`
 
-In `@ecadlabs/beacon-*` `4.9.0-ecad`, the built-in fallback WalletConnect `projectId` is deprecated (#181):
+The built-in fallback WalletConnect `projectId` has been deprecated since `@ecadlabs/beacon-*` `4.9.0-ecad` (#181):
 
-- **In `4.9.0-ecad`:** Constructing `DAppClient` without `walletConnectOptions.projectId` emits a runtime warning via [`reportDiagnostic`](logging.md) and falls back to the legacy demo `projectId`.
-- **In the next minor release (`4.10.0-ecad` / `5.0.0-ecad`):** The built-in fallback `projectId` is removed.
+- **In `4.9.0-ecad` and later `4.x` releases:** Constructing `DAppClient` without `walletConnectOptions.projectId` emits a runtime warning via [`reportDiagnostic`](logging.md) and falls back to the legacy demo `projectId`.
+- **In the next major release (`5.0.0-ecad`):** The built-in fallback `projectId` is removed.
 
 ### Migration note (when upgrading to the release that removes the default)
 

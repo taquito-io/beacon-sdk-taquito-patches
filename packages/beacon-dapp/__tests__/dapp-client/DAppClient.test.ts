@@ -4937,7 +4937,7 @@ describe('DAppClient WalletConnect projectId deprecation warning', () => {
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('demo'))
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('https://dashboard.reown.com/'))
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Terms of Service'))
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('next minor release'))
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('next major release'))
       expect((clientWithoutProjectId as unknown as { wcProjectId?: string }).wcProjectId).toBe(
         '24469fd0a06df227b6e5f7dc7de0ff4f'
       )
